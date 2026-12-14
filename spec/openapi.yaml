@@ -629,10 +629,15 @@ components:
     ApiKeysReEncryptionRequestApiXO:
       properties:
         algorithmForDecryption:
-          description: Optional - The algorithm to be used to decrypt the principals
+          description: Optional - The algorithm to be used to decrypt the principals.
+            Defaults to the current secrets algorithm (nexus.security.secrets.algorithm.target,
+            PBKDF2WithHmacSHA256 if not set)
           type: string
         iterationsForDecryption:
-          description: Optional - The iterations to be used to decrypt the principals
+          description: Optional - The iterations to be used to decrypt the principals.
+            Defaults to the current secrets iterations (nexus.security.secrets.iterations.target,
+            10000 if not set) when the algorithm is the current secrets algorithm,
+            otherwise to that algorithm's default
           format: int32
           type: integer
         notifyEmail:
@@ -1836,6 +1841,40 @@ components:
       - id
       - text
       - type
+      type: object
+    BulkActionItemXO:
+      properties:
+        entityType:
+          type: string
+        identifier:
+          type: string
+      type: object
+    BulkActionRequestXO:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/BulkActionItemXO'
+          type: array
+      type: object
+    BulkActionResponseXO:
+      properties:
+        failed:
+          items:
+            $ref: '#/components/schemas/BulkActionResultXO'
+          type: array
+        successful:
+          items:
+            $ref: '#/components/schemas/BulkActionResultXO'
+          type: array
+      type: object
+    BulkActionResultXO:
+      properties:
+        entityType:
+          type: string
+        error:
+          type: string
+        identifier:
+          type: string
       type: object
     BulkUploadRequest:
       properties:
@@ -4586,6 +4625,11 @@ components:
           items:
             $ref: '#/components/schemas/ConfigurationXO'
           type: array
+        flags:
+          additionalProperties:
+            type: string
+          type: object
+          writeOnly: true
       type: object
     IpAllowListEntriesPageXO:
       description: Paginated list of IP Allow List entries
@@ -7402,6 +7446,13 @@ components:
       properties:
         description:
           type: string
+        includeQueryParameters:
+          default: true
+          description: Determines whether the request's query string is included with
+            the path when evaluating matchers. When enabled, matchers are evaluated
+            against the request path followed by its query string (for example /foo/bar?x=1).
+            When disabled, only the request path is evaluated. Defaults to true.
+          type: boolean
         matchers:
           description: Regular expressions used to identify request paths that are
             allowed or blocked (depending on mode)
@@ -7690,6 +7741,18 @@ components:
       type: object
     SamlConfigurationXO:
       properties:
+        authnRequestSigning:
+          description: 'Whether outbound AuthnRequests are signed: ALWAYS, NEVER,
+            or FOLLOW_IDP_METADATA (default for new configurations) to sign only when
+            the Identity Provider metadata sets WantAuthnRequestsSigned=true. Omit
+            to leave the current setting unchanged. Only disable signing after confirming
+            the Identity Provider does not validate AuthnRequest signatures, as that
+            setting is not published in its metadata.'
+          enum:
+          - ALWAYS
+          - NEVER
+          - FOLLOW_IDP_METADATA
+          type: string
         emailAttribute:
           description: SAML attribute name for email
           type: string
@@ -8241,6 +8304,7 @@ components:
           type: string
       required:
       - format
+      - httpClient
       - name
       - negativeCache
       - online
@@ -8758,6 +8822,44 @@ components:
         timestamp:
           format: int64
           type: integer
+      type: object
+    TrashedEntityPageXO:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/TrashedEntityXO'
+          type: array
+        limit:
+          format: int32
+          type: integer
+        offset:
+          format: int32
+          type: integer
+        total:
+          format: int32
+          type: integer
+      type: object
+    TrashedEntityXO:
+      properties:
+        deletedBy:
+          type: string
+        deletedByName:
+          type: string
+        deletedOn:
+          format: date-time
+          type: string
+        displayName:
+          type: string
+        entityType:
+          type: string
+        identifier:
+          type: string
+        metadata:
+          additionalProperties:
+            type: object
+          type: object
+        parentComponentInTrash:
+          type: boolean
       type: object
     UpdateLdapServerXo:
       properties:
@@ -9329,12 +9431,12 @@ info:
     name: Sonatype Community Maintainers
     url: https://github.com/sonatype-nexus-community
   description: This documents the available APIs into [Sonatype Nexus Repository Manager](https://www.sonatype.com/products/sonatype-nexus-repository)
-    as of version 3.98.1-01.
+    as of version 3.99.0-15.
   license:
     name: Apache-2.0
     url: http://www.apache.org/licenses/LICENSE-2.0.html
   title: Sonatype Nexus Repository Manager
-  version: 3.98.1-01
+  version: 3.99.0-15
 openapi: 3.0.1
 paths:
   /beta/data-store:
@@ -10729,6 +10831,15 @@ paths:
       tags:
       - Instance configuration
     put:
+      description: 'Applies an exported configuration to this instance. The root of
+        the payload can carry an optional ''flags'' object of key/value pairs that
+        alter how it is applied; every flag so far is an on/off switch with the value
+        true or false. ''force.proxy.repository.firewall.configuration.overwrite'':
+        true replaces the firewall mode a repository already has with the one derived
+        from an imported ''firewall.audit'' capability; without it only a repository
+        that has no firewall mode yet is configured. Flags this instance does not
+        know, and known flags with a value other than true or false, are ignored and
+        named in the response.'
       operationId: updateConfiguration
       parameters:
       - description: Migration protocol version spoken by the calling migration tool,
@@ -11780,12 +11891,16 @@ paths:
       responses:
         '204':
           description: Reconciliation plans created and executed
+        '400':
+          description: Invalid parameters, or the plan task does not exist
         '401':
           description: Authentication required
         '403':
           description: Insufficient permissions
         '404':
           description: Reconciliation plan not found
+        '409':
+          description: The plan task is disabled, so nothing was started
       summary: Create reconciliation plans with selected parameters
       tags:
       - Reconcile Plan
@@ -11794,12 +11909,16 @@ paths:
       responses:
         '204':
           description: Reconciliation plans executed
+        '400':
+          description: The execute plan task does not exist
         '401':
           description: Authentication required
         '403':
           description: Insufficient permissions
         '404':
           description: Reconciliation plan not found
+        '409':
+          description: The execute plan task is disabled, so nothing was started
       summary: Execute all non executed reconciliation plans
       tags:
       - Reconcile Plan
@@ -11952,12 +12071,16 @@ paths:
       responses:
         '204':
           description: Reconciliation plans executed
+        '400':
+          description: The execute plan task does not exist
         '401':
           description: Authentication required
         '403':
           description: Insufficient permissions
         '404':
           description: Reconciliation plan not found
+        '409':
+          description: The execute plan task is disabled, so nothing was started
       summary: Execute a reconciliation plan based on its Id
       tags:
       - Reconcile Plan
@@ -16933,7 +17056,8 @@ paths:
         schema:
           type: string
         style: simple
-      - description: Folder path to delete (URL-encoded)
+      - description: Node id of the folder to delete, as returned by the browse endpoint
+          (each path segment URL-encoded, '/' as separator)
         explode: true
         in: query
         name: path
@@ -16945,7 +17069,8 @@ paths:
         '204':
           description: Folder deletion initiated
         '400':
-          description: Path parameter is required
+          description: Path parameter is missing, does not name a folder, or is not
+            correctly URL-encoded
         '403':
           description: Insufficient permissions to delete folder
         '404':
@@ -16982,6 +17107,8 @@ paths:
                   $ref: '#/components/schemas/BrowseNodeXO'
                 type: array
           description: Browse nodes returned
+        '400':
+          description: Path is not correctly URL-encoded
         '403':
           description: Insufficient permissions to browse repository
         '404':
@@ -19574,32 +19701,58 @@ paths:
       - Search
   /v1/search/repositories:
     get:
+      description: Returns the repositories containing the given component version,
+        each with the number of distinct versions of that component the repository
+        holds. For a Maven 2 snapshot, supply 'maven.baseVersion' instead of 'version'
+        so that all timestamped builds of a base version (for example '1.2.3-SNAPSHOT')
+        are matched and counted as a single version.
       operationId: listSearchRepositories
       parameters:
-      - explode: true
+      - description: The repository format to search, for example 'maven2', 'npm'
+          or 'nuget'.
+        explode: true
         in: query
         name: format
-        required: false
+        required: true
         schema:
           type: string
         style: form
-      - explode: true
+      - allowEmptyValue: true
+        description: The component namespace (the Maven group). May be omitted or
+          left blank for formats that have no namespace.
+        explode: true
         in: query
         name: namespace
         required: false
         schema:
           type: string
         style: form
-      - explode: true
+      - description: The component name.
+        explode: true
         in: query
         name: name
+        required: true
+        schema:
+          type: string
+        style: form
+      - allowEmptyValue: true
+        description: The exact component version to find repositories for. Required
+          unless 'maven.baseVersion' is supplied.
+        explode: true
+        in: query
+        name: version
         required: false
         schema:
           type: string
         style: form
-      - explode: true
+      - allowEmptyValue: true
+        description: For Maven 2 snapshot searches, the base version (for example
+          '1.2.3-SNAPSHOT'), which matches every timestamped build that shares that
+          base version. Supply this instead of 'version'; the per-repository version
+          counts are then reported per base version rather than per timestamped build.
+        explode: true
         in: query
-        name: version
+        name: maven.baseVersion
         required: false
         schema:
           type: string
@@ -19611,6 +19764,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/RepositoriesForVersionResponse'
           description: successful operation
+      summary: List the repositories that contain a specific component version
       tags:
       - Search
   /v1/search/suggest:
@@ -22060,7 +22214,11 @@ paths:
         schema:
           type: string
         style: simple
-      - description: The realm of the user to reset the token for
+      - description: The ID of the authentication realm the user signs in with, for
+          example NexusAuthenticatingRealm for local users or LdapRealm for LDAP users.
+          The ID is not case sensitive and the realm must be active. The name of the
+          user source, such as default for local users or LDAP, is also accepted and
+          is mapped to the authentication realm of that source. Anything else is refused.
         explode: false
         in: path
         name: realm
@@ -22087,17 +22245,20 @@ paths:
         '404':
           description: User not found
         '422':
-          description: Invalid realm or unsupported format
+          description: Unknown realm or user source, or unsupported format
       summary: Reset the token of a single format for the given user.
       tags:
       - 'Security management: users'
   /v1/security/users/{userId}/{realm}/user-token:
     delete:
-      description: Deletes the user token for the specified user. Both userId and
-        realm are required parameters. The token will be invalidated immediately and
-        can no longer be used. Format tokens (npm, Docker, etc.) are not affected.
-        To revoke those as well, use DELETE /user-token-reset, or DELETE /format-tokens/{format}
-        for a single format.
+      description: Removes only the user token of the given user in the given realm,
+        so that it can no longer be used. Format tokens (npm, Docker, OCI, Conan,
+        Hugging Face, Terraform, NuGet) and other API keys, such as service-account
+        tokens, are not affected. Fails with 404 if the user has no user token in
+        the realm. The user gets a new user token the next time they access their
+        own user token, or one can be created with POST /user-token. To revoke the
+        format tokens as well, use DELETE /user-token-reset. To revoke the token of
+        a single format, use DELETE /format-tokens/{format}.
       operationId: deleteSecurityUsersUserToken
       parameters:
       - description: The userId of the user to delete the token for
@@ -22108,7 +22269,11 @@ paths:
         schema:
           type: string
         style: simple
-      - description: The realm of the user to delete the token for
+      - description: The ID of the authentication realm the user signs in with, for
+          example NexusAuthenticatingRealm for local users or LdapRealm for LDAP users.
+          The ID is not case sensitive and the realm must be active. The name of the
+          user source, such as default for local users or LDAP, is also accepted and
+          is mapped to the authentication realm of that source. Anything else is refused.
         explode: false
         in: path
         name: realm
@@ -22124,12 +22289,12 @@ paths:
         '403':
           description: Insufficient permissions to delete user token
         '404':
-          description: User not found in realm or token not found
+          description: User not found, or the user has no user token in the realm
         '422':
-          description: Invalid realm
+          description: Unknown realm or user source
         '500':
           description: Unexpected server error
-      summary: Delete the user token for the given user.
+      summary: Delete only the user token for the given user.
       tags:
       - 'Security management: users'
     get:
@@ -22145,7 +22310,11 @@ paths:
         schema:
           type: string
         style: simple
-      - description: The realm of the user to get the token for
+      - description: The ID of the authentication realm the user signs in with, for
+          example NexusAuthenticatingRealm for local users or LdapRealm for LDAP users.
+          The ID is not case sensitive and the realm must be active. The name of the
+          user source, such as default for local users or LDAP, is also accepted and
+          is mapped to the authentication realm of that source. Anything else is refused.
         explode: false
         in: path
         name: realm
@@ -22165,17 +22334,19 @@ paths:
         '403':
           description: Insufficient permissions to view user token
         '404':
-          description: User not found in realm or token not found
+          description: User not found, or the user has no user token in the realm
         '422':
-          description: Invalid realm
+          description: Unknown realm or user source
         '500':
           description: Unexpected server error
       summary: Get user token metadata for the given user.
       tags:
       - 'Security management: users'
     post:
-      description: Creates a new user token for the specified user. Both userId and
-        realm are required parameters.
+      description: Creates a new user token for the specified user in the given realm.
+        Fails with 409 if the user already has a user token in the realm; delete or
+        reset it first. The response includes the passCode, which GET /user-token
+        never returns.
       operationId: createSecurityUsersUserToken
       parameters:
       - description: The userId of the user to create the token for
@@ -22186,7 +22357,11 @@ paths:
         schema:
           type: string
         style: simple
-      - description: The realm of the user to create the token for
+      - description: The ID of the authentication realm the user signs in with, for
+          example NexusAuthenticatingRealm for local users or LdapRealm for LDAP users.
+          The ID is not case sensitive and the realm must be active. The name of the
+          user source, such as default for local users or LDAP, is also accepted and
+          is mapped to the authentication realm of that source. Anything else is refused.
         explode: false
         in: path
         name: realm
@@ -22206,11 +22381,11 @@ paths:
         '403':
           description: Insufficient permissions to create user token
         '404':
-          description: User not found in realm
+          description: User not found
         '409':
           description: User token already exists for this user and realm
         '422':
-          description: Invalid realm
+          description: Unknown realm or user source
         '500':
           description: Unexpected server error
       summary: Create a user token for the given user.
@@ -22218,13 +22393,13 @@ paths:
       - 'Security management: users'
   /v1/security/users/{userId}/{realm}/user-token-reset:
     delete:
-      deprecated: true
-      description: Removes the user token and the format tokens of the given user
-        (npm, Docker, OCI, Conan, Hugging Face, Terraform, NuGet). Other API keys,
-        such as service-account tokens, are not affected. A new user token is created
-        the next time it is accessed. Unlike DELETE /user-token, which removes only
-        the user token, this operation also revokes the format tokens. To revoke the
-        token of a single format, use DELETE /format-tokens/{format}.
+      description: Removes the user token and the format tokens (npm, Docker, OCI,
+        Conan, Hugging Face, Terraform, NuGet) of the given user in the given realm,
+        so that clients using any of them are rejected. Other API keys, such as service-account
+        tokens, are not affected. Succeeds even if the user holds no tokens. The user
+        gets a new user token the next time they access their own user token, or one
+        can be created with POST /user-token. To remove only the user token, use DELETE
+        /user-token. To revoke the token of a single format, use DELETE /format-tokens/{format}.
       operationId: deleteSecurityUsersUserTokenReset
       parameters:
       - description: The userId of the user to reset the token for
@@ -22235,7 +22410,11 @@ paths:
         schema:
           type: string
         style: simple
-      - description: The realm of the user to reset the token for
+      - description: The ID of the authentication realm the user signs in with, for
+          example NexusAuthenticatingRealm for local users or LdapRealm for LDAP users.
+          The ID is not case sensitive and the realm must be active. The name of the
+          user source, such as default for local users or LDAP, is also accepted and
+          is mapped to the authentication realm of that source. Anything else is refused.
         explode: false
         in: path
         name: realm
@@ -22245,7 +22424,7 @@ paths:
         style: simple
       responses:
         '204':
-          description: User token successfully reset
+          description: User token and format tokens successfully reset
         '400':
           description: User tokens are not enabled
         '403':
@@ -22253,8 +22432,8 @@ paths:
         '404':
           description: User not found
         '422':
-          description: Invalid realm
-      summary: Reset the user token for the given user.
+          description: Unknown realm or user source
+      summary: Reset the user token and all format tokens for the given user.
       tags:
       - 'Security management: users'
   /v1/staging/delete:
@@ -25405,6 +25584,273 @@ paths:
       summary: Update an existing task
       tags:
       - Tasks
+  /v1/trash/browse-all:
+    get:
+      operationId: listTrashBrowseAll
+      parameters:
+      - explode: true
+        in: query
+        name: offset
+        required: false
+        schema:
+          default: 0
+          format: int32
+          type: integer
+        style: form
+      - explode: true
+        in: query
+        name: limit
+        required: false
+        schema:
+          default: 100
+          format: int32
+          type: integer
+        style: form
+      - explode: true
+        in: query
+        name: sort
+        required: false
+        schema:
+          default: deletedOn:desc
+          type: string
+        style: form
+      - explode: true
+        in: query
+        name: entityType
+        required: false
+        schema:
+          items:
+            type: string
+          type: array
+        style: form
+      - explode: true
+        in: query
+        name: format
+        required: false
+        schema:
+          items:
+            type: string
+          type: array
+        style: form
+      - explode: true
+        in: query
+        name: deletedBy
+        required: false
+        schema:
+          items:
+            type: string
+          type: array
+        style: form
+      - explode: true
+        in: query
+        name: repositoryId
+        required: false
+        schema:
+          type: string
+        style: form
+      - explode: true
+        in: query
+        name: q
+        required: false
+        schema:
+          type: string
+        style: form
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrashedEntityPageXO'
+          description: successful operation
+      tags:
+      - Trash
+  /v1/trash/bulk-purge:
+    post:
+      operationId: createTrashBulkPurge
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BulkActionRequestXO'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BulkActionResponseXO'
+          description: successful operation
+      tags:
+      - Trash
+  /v1/trash/bulk-restore:
+    post:
+      operationId: createTrashBulkRestore
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BulkActionRequestXO'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BulkActionResponseXO'
+          description: successful operation
+      tags:
+      - Trash
+  /v1/trash/{entityType}:
+    get:
+      operationId: listTrashByEntityType
+      parameters:
+      - explode: false
+        in: path
+        name: entityType
+        required: true
+        schema:
+          type: string
+        style: simple
+      - explode: true
+        in: query
+        name: limit
+        required: false
+        schema:
+          default: 100
+          format: int32
+          type: integer
+        style: form
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/TrashedEntityXO'
+                type: array
+          description: successful operation
+      tags:
+      - Trash
+  /v1/trash/{entityType}/count:
+    get:
+      operationId: getTrashCount
+      parameters:
+      - explode: false
+        in: path
+        name: entityType
+        required: true
+        schema:
+          type: string
+        style: simple
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                format: int32
+                type: integer
+          description: successful operation
+      tags:
+      - Trash
+  /v1/trash/{entityType}/{identifier}:
+    delete:
+      operationId: deleteTrash
+      parameters:
+      - explode: false
+        in: path
+        name: entityType
+        required: true
+        schema:
+          type: string
+        style: simple
+      - explode: false
+        in: path
+        name: identifier
+        required: true
+        schema:
+          type: string
+        style: simple
+      responses:
+        '200':
+          content:
+            application/json: {}
+          description: successful operation
+      tags:
+      - Trash
+    get:
+      operationId: getTrash
+      parameters:
+      - explode: false
+        in: path
+        name: entityType
+        required: true
+        schema:
+          type: string
+        style: simple
+      - explode: false
+        in: path
+        name: identifier
+        required: true
+        schema:
+          type: string
+        style: simple
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrashedEntityXO'
+          description: successful operation
+      tags:
+      - Trash
+  /v1/trash/{entityType}/{identifier}/purge:
+    delete:
+      operationId: deleteTrashPurge
+      parameters:
+      - explode: false
+        in: path
+        name: entityType
+        required: true
+        schema:
+          type: string
+        style: simple
+      - explode: false
+        in: path
+        name: identifier
+        required: true
+        schema:
+          type: string
+        style: simple
+      responses:
+        '200':
+          content:
+            application/json: {}
+          description: successful operation
+      tags:
+      - Trash
+  /v1/trash/{entityType}/{identifier}/restore:
+    post:
+      operationId: createTrashRestore
+      parameters:
+      - explode: false
+        in: path
+        name: entityType
+        required: true
+        schema:
+          type: string
+        style: simple
+      - explode: false
+        in: path
+        name: identifier
+        required: true
+        schema:
+          type: string
+        style: simple
+      responses:
+        '200':
+          content:
+            application/json: {}
+          description: successful operation
+      tags:
+      - Trash
   /v1/usage-history:
     get:
       description: Returns historical usage metrics for the specified metric type
