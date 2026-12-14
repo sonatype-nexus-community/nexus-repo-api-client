@@ -241,6 +241,9 @@ operations_to_fix = [
     # `PUT` and `PATCH /v1/evaluation/settings-with-repos` share the `updateEvaluationSettingsWithRepos`
     # operationId - disambiguate the partial update (PATCH).
     {'path': '/v1/evaluation/settings-with-repos', 'method': 'patch', 'operation_id': 'patchEvaluationSettingsWithRepos'},
+    # `GET /v1/trash/{entityType}` and `GET /v1/trash/{entityType}/{identifier}` share the `getTrash`
+    # operationId - disambiguate the list operation.
+    {'path': '/v1/trash/{entityType}', 'method': 'get', 'operation_id': 'listTrashByEntityType'},
 ]
 i = 0
 print('Overriding operation IDs...')
